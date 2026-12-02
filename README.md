@@ -219,14 +219,5 @@ Some reference end dates may be inconsistent with the lease duration stated in t
 
 A REST API using FastAPI is an optional future enhancement and is not part of the current zero-shot baseline unless separately implemented.
 
-## 10. Submission Contents
 
-The submission should include:
 
-- Python source code
-- `README.md`
-- `requirements.txt`
-- Predictions for the test documents (`data/predictions.csv`)
-- Evaluation script and per-field recall results
-
-Do not include API keys or other secrets in the submitted repository.
