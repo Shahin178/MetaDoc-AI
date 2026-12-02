@@ -1,156 +1,232 @@
-# Rental Agreement Metadata Extraction (No Fine-tuning)
+# Rental Agreement Metadata Extraction
 
-A lightweight local AI pipeline for extracting rental agreement metadata from DOCX
-files and scanned images. Designed for an 8 GB RAM PC. It uses a pretrained
-Ollama model; **no model training or fine-tuning is performed**.
+An AI-based document metadata extraction system that identifies key information from rental agreements in different document formats and layouts.
 
-## Fields
+This project was developed for the **Metadata Extraction from Documents** assignment.
 
-- Agreement Value (monthly rent; included because it appears in the supplied CSV)
+## 1. Problem Statement
+
+Rental agreements can have different templates, wording, and layouts. The goal of this project is to extract the following metadata fields from a rental agreement, regardless of its template:
+
+- Agreement Value
 - Agreement Start Date
 - Agreement End Date
 - Renewal Notice (Days)
-- Party One (landlord/lessor/owner)
-- Party Two (tenant/lessee)
+- Party One
+- Party Two
 
-The extractor is semantic, not regex/rule based. It instructs the model to return
-empty strings for missing or uncertain values rather than hallucinating.
+The input document can be a scanned image or a DOCX file.
 
-## Architecture
+The assignment specifies that metadata extraction should not be based on a rule-based approach such as Regex or fixed document-position conditions. This solution uses OCR/document text extraction followed by semantic extraction with a Large Language Model (LLM).
 
-1. DOCX text and tables are read with `python-docx`.
-2. Scanned PNG/JPG files are read with Tesseract OCR.
-3. OCR/text is sent to the local pretrained Qwen 2.5 3B Instruct model through
-   Ollama, with a JSON extraction prompt.
-4. Predictions are saved to CSV.
-5. Exact normalized match recall is calculated per field.
-6. FastAPI exposes the same extraction pipeline as an API.
+## 2. Solution Approach — Zero-Shot Prompting
 
-## Setup (Windows, 8 GB RAM)
+The current implementation uses **zero-shot prompting**. The LLM is given field definitions and extraction instructions, but no labeled training-document examples are included in its prompt.
 
-### A. Install Python dependencies
+The pipeline is:
 
-Use Python 3.10 or 3.11. In PowerShell, from this project folder:
+1. **Input:** A rental agreement in PNG or DOCX format.
+2. **Document reading:**
+   - DOCX files are read using `python-docx`. Paragraphs and tables are included.
+   - Scanned images are processed using Tesseract OCR through `pytesseract`.
+3. **Prompt-based extraction:** The extracted text is sent to the Groq API. The model interprets the document and identifies the requested metadata fields.
+4. **Structured output:** The model is instructed to return a JSON object containing the six fields.
+5. **Prediction:** The results for the documents in the test folder are saved to `data/predictions.csv`.
+6. **Evaluation:** Predictions are compared with the reference metadata using the evaluation script.
 
-```powershell
-python -m venv .venv
-.\.venv\Scripts\Activate.ps1
+### Extraction instructions
+
+The prompt includes semantic definitions, for example:
+
+- Agreement Value means monthly rent, not the security deposit or advance.
+- Party One is the landlord, lessor, or owner.
+- Party Two is the tenant or lessee.
+- Renewal Notice is the notice period for termination/vacating, not the lease duration.
+- Missing or unclear fields should be returned as an empty string.
+
+The model is not trained or fine-tuned locally. The Groq-hosted model is called through its API.
+
+## 3. Technologies Used
+
+- Python
+- Groq API and Groq Python SDK
+- LLM: `openai/gpt-oss-20b` (configured in `src/extractor.py`)
+- Tesseract OCR
+- `pytesseract`
+- Pillow
+- `python-docx`
+- pandas
+- python-dotenv
+
+## 4. Project Structure
+
+```text
+rental_metadata_ai/
+│
+├── data/
+│   ├── train/
+│   ├── test/
+│   ├── train.csv
+│   ├── test.csv
+│   └── predictions.csv
+│
+├── src/
+│   ├── document_reader.py
+│   ├── extractor.py
+│   └── pipeline.py
+│
+├── run_predictions.py
+├── evaluate_metadata.py
+├── requirements.txt
+├── .env                 # Local API key; do not commit
+├── .gitignore
+└── README.md
+```
+
+The training data is provided in `train/` and `train.csv`. The zero-shot baseline described here does not use labeled training examples in the extraction prompt. The test documents are located in `test/`, and their reference metadata is in `test.csv`.
+
+## 5. Setup and Installation
+
+### Prerequisites
+
+- Python installed on Windows
+- A Groq API key
+- Tesseract OCR installed
+
+### Install Tesseract OCR
+
+Install Tesseract OCR for Windows. In this development environment, it is installed at:
+
+```text
+C:\Program Files\Tesseract-OCR\tesseract.exe
+```
+
+The path is configured in `src/document_reader.py`:
+
+```python
+pytesseract.pytesseract.tesseract_cmd = (
+    r"C:\Program Files\Tesseract-OCR\tesseract.exe"
+)
+```
+
+If Tesseract is installed in a different location on your machine, update this path accordingly.
+
+### Create and activate a Conda environment
+
+For example:
+
+```bash
+conda create -n metadata python=3.11
+conda activate metadata
+```
+
+Alternatively, use a Python virtual environment.
+
+### Install Python dependencies
+
+From the project root:
+
+```bash
 pip install -r requirements.txt
 ```
 
-### B. Install Tesseract OCR
+If `requirements.txt` has not yet been created, install the dependencies used by the project:
 
-Install Tesseract for Windows from its official UB Mannheim build:
-https://github.com/UB-Mannheim/tesseract/wiki
-
-If it is not on PATH, edit `src/document_reader.py` and add this line after
-`import pytesseract` (use your actual installation path):
-
-```python
-pytesseract.pytesseract.tesseract_cmd = r"C:\Program Files\Tesseract-OCR\tesseract.exe"
+```bash
+pip install groq python-dotenv pandas python-docx Pillow pytesseract
 ```
 
-### C. Install Ollama and download model
+## 6. Configure the Groq API Key
 
-Install Ollama: https://ollama.com/download
-
-Then run:
-
-```powershell
-ollama pull qwen2.5:3b
-```
-
-Keep Ollama running. The model is downloaded once and inference runs locally.
-The 3B quantized model is a practical starting point for 8 GB RAM; CPU inference
-may take time. Close other memory-heavy applications.
-
-## Dataset placement
-
-Copy your provided dataset into this structure (the CSVs should be inside `data/`):
+Create a `.env` file in the project root:
 
 ```text
-data/
-  train.csv
-  test.csv
-  train/
-    agreement_1.docx
-    agreement_2.png
-    ...
-  test/
-    agreement_11.docx
-    ...
+GROQ_API_KEY=your_groq_api_key_here
 ```
 
-`File Name` values in CSV can be with or without extensions; matching is by
-filename/stem. Keep the original documents in the corresponding folder.
+The application loads this key using `python-dotenv`.
 
-## Run predictions
+**Security:** Never commit `.env` or expose your API key in GitHub. Add `.env` to `.gitignore`. You may provide a `.env.example` file containing only:
 
-Predict the test files:
+```text
+GROQ_API_KEY=your_api_key_here
+```
 
-```powershell
+## 7. Generate Predictions
+
+Make sure the test documents are present in `data/test/` and the corresponding metadata file is available as `data/test.csv`.
+
+Run the prediction script from the project root using the activated environment:
+
+```bash
 python run_predictions.py
 ```
 
-Output: `data/predictions.csv`
+The script reads each test document, extracts its text, sends the text to the Groq LLM, and writes the predicted metadata to:
 
-You can specify paths/model:
-
-```powershell
-python run_predictions.py --csv data/test.csv --docs data/test --output data/predictions.csv --model qwen2.5:3b
+```text
+data/predictions.csv
 ```
 
-To generate predictions for the training set for evaluation:
+The output CSV contains the file name and the six extracted fields.
 
-```powershell
-python run_predictions.py --csv data/train.csv --docs data/train --output data/train_predictions.csv
-python evaluate.py --gold data/train.csv --pred data/train_predictions.csv
+## 8. Evaluate the Predictions
+
+Run:
+
+```bash
+python evaluate_metadata.py
 ```
 
-Evaluation writes `data/metrics.json` and reports field-level recall:
+The evaluation script matches prediction rows with reference rows by file name and calculates per-field recall.
 
-`recall = exact matching non-empty gold values / number of non-empty gold values`
+The assignment defines recall as:
 
-Normalization only ignores case, whitespace, and commas. This is deliberately strict
-and does not automatically treat different date formats or spelling variants as equal.
-The assignment's evaluation may count blank labels differently; review that convention
-before submitting your final score. Training-set scores are in-sample pipeline scores,
-not a reliable estimate of generalization. With only ~10 documents, report them honestly
-and manually review a validation split if possible.
+\[
+\text{Recall} = \frac{\text{True Matches}}{\text{True Matches}+\text{False Matches}}
+\]
 
-## REST API (optional)
+A field is counted as correct when the predicted value matches the reference value according to the evaluator's comparison/normalization logic. Missing or mismatched values count as incorrect.
 
-Start server:
+### Zero-shot baseline results
 
-```powershell
-uvicorn src.api:app --host 127.0.0.1 --port 8000
-```
+Evaluation on the four provided test documents:
 
-Interactive API documentation:
-http://127.0.0.1:8000/docs
+| Metadata Field | Correct Matches | Recall |
+|---|---:|---:|
+| Agreement Value | 4 / 4 | 100.00% |
+| Agreement Start Date | 4 / 4 | 100.00% |
+| Agreement End Date | 2 / 4 | 50.00% |
+| Renewal Notice (Days) | 4 / 4 | 100.00% |
+| Party One | 4 / 4 | 100.00% |
+| Party Two | 4 / 4 | 100.00% |
+| **Overall field match rate** | **22 / 24** | **91.67%** |
 
-Health:
-`GET /health`
+These are the current zero-shot baseline results. The test set contains only four documents, so the results should be interpreted in the context of this small evaluation sample.
 
-Extraction:
-`POST /extract` with multipart form field `file`, supporting `.docx`, `.png`,
-`.jpg`, `.jpeg`, `.tif`, `.tiff`, `.bmp`.
+The evaluation script normalizes dates and numeric values and ignores certain common name titles/relationship suffixes. Therefore, this score is a **normalized exact-match result**, not necessarily a literal character-by-character comparison. The comparison policy should be reviewed if the evaluator requires strict matching.
 
-Example PowerShell:
+Some reference end dates may be inconsistent with the lease duration stated in the document. Such cases should be reviewed rather than corrected by document-specific hardcoding.
 
-```powershell
-curl.exe -X POST "http://127.0.0.1:8000/extract" -F "file=@data/test/sample.png"
-```
+## 9. Limitations and Future Improvements
 
-## Important limitations / improvements
+- OCR quality can affect metadata extraction from low-quality scans.
+- The current baseline uses zero-shot prompting and does not include training examples in the prompt.
+- Agreement end dates may be absent, expressed indirectly, or ambiguous.
+- The current evaluation set contains four test documents; a larger evaluation set would provide a more reliable performance estimate.
 
-- The sample is very small (10 training files and 4 test files, as described).
-  No fine-tuning is done, so this is a pretrained zero-shot extraction baseline.
-- OCR quality affects scanned files. Check OCR text when image predictions are poor.
-- The uploaded examples show that dates and rent can be faint or damaged. The model
-  should abstain instead of making up values.
-- Some supplied gold labels may contain typos or impossible dates (e.g. day 31 in
-  a 30-day month). The evaluator compares to the dataset labels exactly after
-  simple normalization; do not silently change gold data.
-- For a stronger result, manually inspect each train prediction and adjust the prompt
-  based on document language, without adding fixed positional rules or regex extraction.
+**Planned experiment:** Few-shot prompting using selected labeled examples from `train/` and `train.csv`. This will be evaluated separately against the zero-shot baseline. Test labels will remain reserved for evaluation.
+
+A REST API using FastAPI is an optional future enhancement and is not part of the current zero-shot baseline unless separately implemented.
+
+## 10. Submission Contents
+
+The submission should include:
+
+- Python source code
+- `README.md`
+- `requirements.txt`
+- Predictions for the test documents (`data/predictions.csv`)
+- Evaluation script and per-field recall results
+
+Do not include API keys or other secrets in the submitted repository.
