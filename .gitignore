@@ -1,0 +1,6 @@
+venv/
+.env
+__pycache__/
+*.pyc
+data/predictions.csv
+data/metrics.json
